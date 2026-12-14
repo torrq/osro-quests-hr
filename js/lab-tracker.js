@@ -96,7 +96,8 @@
     const raw = m[1].trim();
     const lower = raw.toLowerCase();
     if (lower === "halloween event") return "Halloween Event";
-    if (lower === "christmas event" || lower === "christmas 2025") return "Christmas Event";
+    const xmas = lower.match(/^(?:christmas\s+(\d{4})|(\d{4})\s+christmas)$/);
+    if (lower === "christmas event" || (xmas && Number(xmas[1] || xmas[2]) >= 2024)) return "Christmas Event";
     if (lower === "valentine event") return "Valentine Event";
     if (lower === "donation exclusive" || lower === "donate shop" || lower === "donate exclusive" || lower === "donate") return "Donate";
     if (lower === "quest shop" || lower === "quest item" || lower === "quest") return "Quest";
