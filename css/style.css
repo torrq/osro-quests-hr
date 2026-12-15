@@ -8766,3 +8766,17 @@ body.force-mobile-view .rotd-filter-group input[type="number"] {
   flex: 1;
   max-width: none;
 }
+
+/* ===== Lab tracker: formerly inline styles ===== */
+.lab-main .dt-stats-summary > .empty-msg-centered { padding: 10px; }
+.dt-stat-details .dt-unparsed-card { margin-top: 4px; padding: 6px 10px; cursor: default; }
+.dt-stat-details .dt-unparsed-header,
+.dt-stat-details .item-link { font-size: 11px; }
+.dt-stat-details .dt-unparsed-text { font-size: 11px; font-weight: normal; }
+.dt-stat-details .dt-unparsed-badge { font-size: 8px; padding: 1px 4px; }
+.dt-stat-details .dt-unparsed-source { font-size: 11px; margin-top: 3px; }
+.dt-unparsed-source .item-row-id { margin-left: 4px; }
+.dt-search-wrapper .dt-search-clear { padding: 0 5px; height: 20px; line-height: 1; margin-left: 4px; flex-shrink: 0; }
+/* Theme-aware badge text, readable on light backgrounds */
+.badge--deposit { color: var(--success); }
+.badge--unlock { color: var(--danger); }

@@ -1,24 +1,52 @@
 (function() {
+  // ===== FILTER CONFIG (edit here) =====
+  // Source dropdown, in display order. Aliases are lowercase "Source:" values.
+  const SOURCE_FILTERS = [
+    { label: "Halloween Event", aliases: ["halloween event"] },
+    { label: "Donate",          aliases: ["donate", "donate shop", "donate exclusive", "donation exclusive"] },
+    // The pattern covers "Christmas 2025" / "2025 Christmas", 2024 through 2099
+    { label: "Christmas Event", aliases: ["christmas event"],
+      pattern: /^(?:christmas\s+(?:202[4-9]|20[3-9]\d)|(?:202[4-9]|20[3-9]\d)\s+christmas)$/ },
+    { label: "Quest",           aliases: ["quest", "quest shop", "quest item"] },
+    { label: "Valentine Event", aliases: ["valentine event"] },
+    { label: "Quest/Donate",    aliases: ["quest/donate"] },
+    { label: "Gacha Machine",   aliases: ["gacha machine"] },
+    { label: "Headgear Points", aliases: ["headgear points"] }
+  ];
+
+  // Location dropdown, in display order. Aliases are lowercase "Location:" / "Equipped On:" values.
+  const LOCATION_FILTERS = [
+    { label: "Upper",          aliases: ["upper"] },
+    { label: "Mid",            aliases: ["mid", "middle"] },
+    { label: "Lower",          aliases: ["lower"] },
+    { label: "Garment",        aliases: ["garment"] },
+    { label: "Costume Weapon", aliases: ["shadow weapon"] }
+  ];
+
+  const SOURCE_GROUPS_ORDER = SOURCE_FILTERS.map(f => f.label);
+  const LOCATION_GROUPS_ORDER = LOCATION_FILTERS.map(f => f.label);
+
   const TRACKER_STORAGE_KEY = (typeof LOCAL_STORAGE !== 'undefined' && LOCAL_STORAGE.lab_tracker) || 'osrohr_lab_tracker_v1';
-  
+
   let trackerState = {
     deposits: {},
     unlocks: {}
   };
-  
+
   let currentSearchQuery = "";
   let currentSearchDesc = false;
   let currentFilter = "all"; // 'all' | 'need' | 'want' | 'have'
   let currentClassFilter = "all"; // 'all' | 'card' | 'equip/costume'
   let currentSourceFilter = "all";
   let currentLocationFilter = "all";
-  
+
   let sortState = {
     key: "default", // 'default', 'have', 'want', 'name', 'effect', 'class'
     dir: "asc"      // 'asc', 'desc'
   };
-  
+
   let lastTab = "";
+  let searchTimeout = null;
   function checkTabChange(currentTabName) {
     if (lastTab !== currentTabName) {
       lastTab = currentTabName;
@@ -31,7 +59,7 @@
       sortState = { key: "default", dir: "asc" };
     }
   }
-  
+
   function loadTrackerState() {
     try {
       const stored = window.osroStore ? osroStore.getJson(TRACKER_STORAGE_KEY) : JSON.parse(localStorage.getItem(TRACKER_STORAGE_KEY));
@@ -44,7 +72,7 @@
     if (!trackerState.deposits) trackerState.deposits = {};
     if (!trackerState.unlocks) trackerState.unlocks = {};
   }
-  
+
   function saveTrackerState() {
     try {
       if (window.osroStore) {
@@ -60,68 +88,51 @@
   function getItemCategory(itemId, itemClass, itemName) {
     const lowerName = (itemName || "").toLowerCase();
     const lowerClass = (itemClass || "").toLowerCase();
-    
+
     if (lowerName.includes("card") || lowerClass.includes("card")) {
       return "Card";
     }
-    
+
     return "Equip/Costume";
   }
 
-  const SOURCE_GROUPS_ORDER = [
-    "Halloween Event",
-    "Donate",
-    "Christmas Event",
-    "Quest",
-    "Valentine Event",
-    "Quest/Donate",
-    "Gacha Machine",
-    "Headgear Points"
-  ];
+  function cleanDescription(desc) {
+    if (!desc) return "";
+    const raw = Array.isArray(desc) ? desc.join("\n") : String(desc);
+    return raw.replace(/\^[0-9A-Fa-f]{6}/g, "");
+  }
 
-  const LOCATION_GROUPS_ORDER = [
-    "Upper",
-    "Mid",
-    "Lower",
-    "Garment",
-    "Costume Weapon"
-  ];
+  // Returns the matching filter label, or the raw value if none matches
+  function matchFilter(filters, value) {
+    const raw = value.trim();
+    const lower = raw.toLowerCase();
+    const hit = filters.find(f => f.aliases.includes(lower) || f.pattern?.test(lower));
+    return hit ? hit.label : raw;
+  }
 
   function getItemSource(desc) {
-    if (!desc) return "";
-    const rawDesc = Array.isArray(desc) ? desc.join("\n") : String(desc);
-    const cleanDesc = rawDesc.replace(/\^[0-9A-Fa-f]{6}/g, "");
-    const m = cleanDesc.match(/Source\s*:\s*([^\r\n]+)/i);
-    if (!m) return "";
-    const raw = m[1].trim();
-    const lower = raw.toLowerCase();
-    if (lower === "halloween event") return "Halloween Event";
-    const xmas = lower.match(/^(?:christmas\s+(\d{4})|(\d{4})\s+christmas)$/);
-    if (lower === "christmas event" || (xmas && Number(xmas[1] || xmas[2]) >= 2024)) return "Christmas Event";
-    if (lower === "valentine event") return "Valentine Event";
-    if (lower === "donation exclusive" || lower === "donate shop" || lower === "donate exclusive" || lower === "donate") return "Donate";
-    if (lower === "quest shop" || lower === "quest item" || lower === "quest") return "Quest";
-    if (lower === "quest/donate") return "Quest/Donate";
-    if (lower === "gacha machine") return "Gacha Machine";
-    if (lower === "headgear points") return "Headgear Points";
-    return raw;
+    const m = cleanDescription(desc).match(/Source\s*:\s*([^\r\n]+)/i);
+    return m ? matchFilter(SOURCE_FILTERS, m[1]) : "";
   }
 
   function getItemLocation(itemId, itemClass, itemName, desc) {
     if (getItemCategory(itemId, itemClass, itemName) === "Card") return "";
-    if (!desc) return "";
-    const rawDesc = Array.isArray(desc) ? desc.join("\n") : String(desc);
-    const cleanDesc = rawDesc.replace(/\^[0-9A-Fa-f]{6}/g, "");
-    const m = cleanDesc.match(/(?:Equipped\s+On|Location)\s*:\s*([^\r\n]+)/i);
-    if (!m) return "";
-    const raw = m[1].trim();
-    const lower = raw.toLowerCase();
-    if (lower === "upper") return "Upper";
-    if (lower === "mid" || lower === "middle") return "Mid";
-    if (lower === "lower") return "Lower";
-    if (lower === "garment") return "Garment";
-    if (lower === "shadow weapon") return "Costume Weapon";
-    return raw;
+    const m = cleanDescription(desc).match(/(?:Equipped\s+On|Location)\s*:\s*([^\r\n]+)/i);
+    return m ? matchFilter(LOCATION_FILTERS, m[1]) : "";
+  }
+
+  function findList(listName) {
+    return DATA.itemLists?.find(l => l.name === listName);
+  }
+
+  // Call after loadTrackerState(), which replaces the state object
+  function getSubState(listName) {
+    return listName === "Deposit List" ? trackerState.deposits : trackerState.unlocks;
+  }
+
+  function renderList(listName) {
+    if (listName === "Deposit List") trackerRenderDeposits();
+    else trackerRenderUnlocks();
   }
 
   // Aggregate stats from checked items in both lists
@@ -130,9 +141,9 @@
     const totalUnparsed = [];
 
     const processList = (listName, subState) => {
-      const listData = DATA.itemLists?.find(l => l.name === listName);
+      const listData = findList(listName);
       if (!listData || !listData.items) return;
-      
+
       listData.items.forEach(id => {
         if (subState[id]?.have) {
           const effectText = listData.effects?.[id];
@@ -172,37 +183,38 @@
   }
 
   function getListCounts(listName, subState) {
-    const listData = DATA.itemLists?.find(l => l.name === listName);
+    const listData = findList(listName);
     if (!listData || !listData.items) return { have: 0, want: 0, total: 0 };
-    
+
     let have = 0;
     let want = 0;
     listData.items.forEach(id => {
       if (subState[id]?.have) have++;
       if (subState[id]?.want) want++;
     });
-    
+
     return { have, want, total: listData.items.length };
   }
 
   // ===== RENDER DASHBOARD =====
   function trackerRenderDashboard() {
+    clearTimeout(searchTimeout);
     checkTabChange("dashboard");
     loadTrackerState();
     const mainContainer = document.getElementById('mainContent');
     if (!mainContainer) return;
-    
+
     const depCounts = getListCounts("Deposit List", trackerState.deposits);
     const unlCounts = getListCounts("Unlock List", trackerState.unlocks);
-    
+
     const depPct = depCounts.total ? Math.round((depCounts.have / depCounts.total) * 100) : 0;
     const unlPct = unlCounts.total ? Math.round((unlCounts.have / unlCounts.total) * 100) : 0;
-    
+
     const { parsed, unparsed } = getAggregatedStats();
-    
+
     let statsHtml = "";
     if (Object.keys(parsed).length === 0 && unparsed.length === 0) {
-      statsHtml = `<div class="empty-msg-centered" style="padding: 10px;">Check items as 'Have' in the lists to see aggregated stat bonuses here.</div>`;
+      statsHtml = `<div class="empty-msg-centered">Check items as 'Have' in the lists to see aggregated stat bonuses here.</div>`;
     } else {
       statsHtml += `<div class="dt-stats-grid">`;
       const sortedKeys = Object.keys(parsed).sort();
@@ -212,7 +224,7 @@
         const suffix = isPercent ? '%' : '';
         const data = parsed[stat];
         const sign = data.value >= 0 ? '+' : '';
-        
+
         // Sort sources by list name (Deposit first), then alphabetically by item name
         const sortedSources = [...data.sources].sort((a, b) => {
           if (a.listName !== b.listName) {
@@ -220,7 +232,7 @@
           }
           return a.itemName.localeCompare(b.itemName);
         });
-        
+
         statsHtml += `
           <div class="dt-stat-item" onclick="window.toggleTrackerStatDetail(this)">
             <div class="dt-stat-summary">
@@ -232,16 +244,16 @@
             </div>
             <div class="dt-stat-details" style="display: none;">
               ${sortedSources.map(src => `
-                <div class="dt-unparsed-card" style="margin-top: 4px; padding: 6px 10px; cursor: default;" onclick="event.stopPropagation()">
-                  <div class="dt-unparsed-header" style="font-size: 11px;">
-                    <span class="dt-unparsed-text" style="font-size: 11px; font-weight: normal; color: var(--accent);">${displayName}: ${src.value >= 0 ? '+' : ''}${src.value}${suffix}</span>
-                    <span class="dt-unparsed-badge badge--${src.listName === 'Deposit List' ? 'deposit' : 'unlock'}" style="font-size: 8px; padding: 1px 4px;">
+                <div class="dt-unparsed-card" onclick="event.stopPropagation()">
+                  <div class="dt-unparsed-header">
+                    <span class="dt-unparsed-text">${displayName}: ${src.value >= 0 ? '+' : ''}${src.value}${suffix}</span>
+                    <span class="dt-unparsed-badge badge--${src.listName === 'Deposit List' ? 'deposit' : 'unlock'}">
                       ${src.listName === 'Deposit List' ? 'Deposit' : 'Unlock'}
                     </span>
                   </div>
-                  <div class="dt-unparsed-source" style="font-size: 11px; margin-top: 3px;">
+                  <div class="dt-unparsed-source">
                     <span class="dt-unparsed-icon">${renderItemIcon(src.itemId)}</span>
-                    <a href="${typeof itemUrl === 'function' ? itemUrl(src.itemId) : '?item=' + src.itemId}" onclick="event.preventDefault(); window.navigateToTrackerItem(${src.itemId});" class="item-link" style="font-size: 11px;">${src.itemName}</a>
+                    <a href="${typeof itemUrl === 'function' ? itemUrl(src.itemId) : '?item=' + src.itemId}" onclick="event.preventDefault(); window.navigateToTrackerItem(${src.itemId});" class="item-link">${src.itemName}</a>
                   </div>
                 </div>
               `).join('')}
@@ -250,7 +262,7 @@
         `;
       });
       statsHtml += `</div>`;
-      
+
       if (unparsed.length > 0) {
         const sortedUnparsed = [...unparsed].sort((a, b) => {
           const listCompare = a.listName.localeCompare(b.listName);
@@ -274,7 +286,7 @@
                   <div class="dt-unparsed-source">
                     <span class="dt-unparsed-icon">${renderItemIcon(item.itemId)}</span>
                     <a href="${typeof itemUrl === 'function' ? itemUrl(item.itemId) : '?item=' + item.itemId}" onclick="event.preventDefault(); window.navigateToTrackerItem(${item.itemId});" class="item-link">${item.itemName}</a>
-                    <span class="item-row-id" style="margin-left: 4px;">#${item.itemId}</span>
+                    <span class="item-row-id">#${item.itemId}</span>
                   </div>
                 </div>
               `).join('')}
@@ -294,7 +306,7 @@
             </span>
             <span class="lab-section-meta">Track your card unlocks and equipment deposits!</span>
           </div>
-          
+
           <div class="dt-dashboard">
             <div class="dt-cards-container">
               <!-- Deposits Card -->
@@ -309,7 +321,7 @@
                 </div>
                 <a href="#" class="dt-card-link" onclick="switchTab('lab-tracker-deposits'); return false;">View & Edit Deposits →</a>
               </div>
-              
+
               <!-- Unlocks Card -->
               <div class="dt-progress-card">
                 <span class="dt-card-title">Card Unlocks</span>
@@ -323,7 +335,7 @@
                 <a href="#" class="dt-card-link" onclick="switchTab('lab-tracker-unlocks'); return false;">View & Edit Unlocks →</a>
               </div>
             </div>
-            
+
             <div class="dt-stats-summary">
               <span class="dt-card-title">Active Bonuses</span>
               ${statsHtml}
@@ -332,7 +344,7 @@
         </div>
       </div>
     `;
-    
+
     if (window.applySvgIcons) window.applySvgIcons(mainContainer);
   }
 
@@ -389,8 +401,7 @@
     const effectLower = (item.effect || "").toLowerCase();
     let descLower = "";
     if (searchDesc && item.desc) {
-      const rawDesc = Array.isArray(item.desc) ? item.desc.join("\n") : String(item.desc);
-      descLower = rawDesc.replace(/\^[0-9A-Fa-f]{6}/g, "").toLowerCase();
+      descLower = cleanDescription(item.desc).toLowerCase();
     }
 
     const matchesTerm = (term) =>
@@ -421,25 +432,26 @@
   }
 
   // ===== RENDER LIST VIEW =====
-  function trackerRenderList(listName, subState) {
+  function trackerRenderList(listName) {
     checkTabChange(listName);
     loadTrackerState();
     const mainContainer = document.getElementById('mainContent');
     if (!mainContainer) return;
-    
+
     // Check if the search input is currently focused
+    const subState = getSubState(listName);
     const searchActive = document.activeElement && document.activeElement.classList.contains('dt-search-input');
     const cursorStart = searchActive ? document.activeElement.selectionStart : 0;
     const cursorEnd = searchActive ? document.activeElement.selectionEnd : 0;
-    
-    const listData = DATA.itemLists?.find(l => l.name === listName);
+
+    const listData = findList(listName);
     if (!listData) {
       mainContainer.innerHTML = `<div class="empty-msg-centered">Error: ${listName} data not loaded.</div>`;
       return;
     }
-    
+
     const isDeposit = listName === "Deposit List";
-    
+
     // Resolve all item details
     const items = listData.items.map(id => {
       const itemInfo = DATA.items[id];
@@ -456,17 +468,17 @@
         location: isDeposit ? getItemLocation(id, cls, name, desc) : ""
       };
     });
-    
+
     // Filter
     const parsedSearchQuery = parseTrackerSearchQuery(currentSearchQuery);
     let filtered = items.filter(item => {
       // Search
       if (!matchesTrackerSearch(item, parsedSearchQuery, currentSearchDesc)) return false;
-      
+
       // Filter status
       const isHave = !!subState[item.id]?.have;
       const isWant = !!subState[item.id]?.want;
-      
+
       if (currentFilter === "need") {
         if (isHave) return false;
       } else if (currentFilter === "want") {
@@ -474,7 +486,7 @@
       } else if (currentFilter === "have") {
         if (!isHave) return false;
       }
-      
+
       // Filter category (only for Deposits)
       if (isDeposit && currentClassFilter !== "all") {
         const cat = getItemCategory(item.id, item.class, item.name).toLowerCase();
@@ -488,26 +500,26 @@
       if (isDeposit && currentLocationFilter !== "all") {
         if (item.location !== currentLocationFilter) return false;
       }
-      
+
       return true;
     });
-    
+
     // Sort
     filtered.sort((a, b) => {
       let valA, valB;
-      
+
       if (sortState.key === "default") {
         const haveA = subState[a.id]?.have ? 1 : 0;
         const haveB = subState[b.id]?.have ? 1 : 0;
         if (haveA !== haveB) return haveB - haveA;
-        
+
         const wantA = subState[a.id]?.want ? 1 : 0;
         const wantB = subState[b.id]?.want ? 1 : 0;
         if (wantA !== wantB) return wantB - wantA;
-        
+
         return a.name.localeCompare(b.name);
       }
-      
+
       if (sortState.key === "have") {
         valA = subState[a.id]?.have ? 1 : 0;
         valB = subState[b.id]?.have ? 1 : 0;
@@ -527,7 +539,7 @@
         valA = a.id;
         valB = b.id;
       }
-      
+
       if (typeof valA === "string") {
         const cmp = valA.localeCompare(valB);
         return sortState.dir === "asc" ? cmp : -cmp;
@@ -537,19 +549,19 @@
         return a.name.localeCompare(b.name);
       }
     });
-    
+
     const counts = getListCounts(listName, subState);
     const pct = counts.total ? Math.round((counts.have / counts.total) * 100) : 0;
-    
+
     const tableRows = filtered.map(item => {
       const isHave = !!subState[item.id]?.have;
       const isWant = !!subState[item.id]?.want;
       const catClass = getItemCategory(item.id, item.class, item.name);
-      
+
       return `
         <tr class="dt-row ${isHave ? 'dt-row--have' : ''} ${isWant ? 'dt-row--want' : ''}" id="dt-row-${item.id}">
           <td class="dt-col-check">
-            <input type="checkbox" class="dt-checkbox" ${isHave ? 'checked' : ''} 
+            <input type="checkbox" class="dt-checkbox" ${isHave ? 'checked' : ''}
               onchange="window.toggleTrackerHave('${listName}', ${item.id}, this.checked)">
           </td>
           <td class="dt-col-star">
@@ -639,25 +651,24 @@
             </span>
             <span class="lab-section-meta">${counts.have} of ${counts.total} collected (${pct}%) — ${counts.want} wanted</span>
           </div>
-          
+
           <div class="dt-toolbar">
             <div class="dt-search-group">
               <div class="dt-search-wrapper">
                 <span class="dt-search-icon">🔍</span>
-                <input type="text" class="dt-search-input" placeholder="Search by name or ID…" 
+                <input type="text" class="dt-search-input" placeholder="Search by name or ID…"
                   value="${currentSearchQuery.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}" oninput="window.handleTrackerSearch('${listName}', this.value)">
-                <button class="btn btn-sm" onclick="window.clearTrackerSearch('${listName}')" 
-                  style="padding: 0 5px; height: 20px; line-height: 1; margin-left: 4px; flex-shrink: 0;" title="Clear search">×</button>
+                <button class="btn btn-sm dt-search-clear" onclick="window.clearTrackerSearch('${listName}')" title="Clear search">×</button>
               </div>
               <label class="checkbox-label dt-desc-toggle" title="Search item descriptions">
-                <input type="checkbox" class="dt-checkbox" ${currentSearchDesc ? 'checked' : ''} 
+                <input type="checkbox" class="dt-checkbox" ${currentSearchDesc ? 'checked' : ''}
                   onchange="window.toggleTrackerDescSearch('${listName}', this.checked)" autocomplete="off">
                 <span>Desc</span>
               </label>
             </div>
-            
+
             ${classFilterHtml}
-            
+
             <div class="dt-filter-bar">
               <button class="dt-filter-btn ${currentFilter === 'all' ? 'active' : ''}" onclick="window.setTrackerFilter('${listName}', 'all')">All</button>
               <button class="dt-filter-btn ${currentFilter === 'need' ? 'active' : ''}" onclick="window.setTrackerFilter('${listName}', 'need')">Need</button>
@@ -665,9 +676,9 @@
               <button class="dt-filter-btn ${currentFilter === 'have' ? 'active' : ''}" onclick="window.setTrackerFilter('${listName}', 'have')">Have</button>
             </div>
           </div>
-          
+
           ${subfilterHtml}
-          
+
           <div class="dt-table-wrapper">
             <table class="dt-table">
               <thead>
@@ -708,9 +719,9 @@
         </div>
       </div>
     `;
-    
+
     if (window.applySvgIcons) window.applySvgIcons(mainContainer);
-    
+
     if (searchActive) {
       const searchInput = mainContainer.querySelector('.dt-search-input');
       if (searchInput) {
@@ -721,23 +732,23 @@
   }
 
   function trackerRenderDeposits() {
-    trackerRenderList("Deposit List", trackerState.deposits);
+    trackerRenderList("Deposit List");
   }
 
   function trackerRenderUnlocks() {
-    trackerRenderList("Unlock List", trackerState.unlocks);
+    trackerRenderList("Unlock List");
   }
 
   // ===== GLOBAL INTERACTION HANDLERS =====
 
   window.toggleTrackerHave = function(listName, itemId, checked) {
     loadTrackerState();
-    const subState = listName === "Deposit List" ? trackerState.deposits : trackerState.unlocks;
+    const subState = getSubState(listName);
     if (!subState[itemId]) subState[itemId] = {};
     subState[itemId].have = checked;
     subState[itemId].updatedAt = Date.now();
     saveTrackerState();
-    
+
     const row = document.getElementById(`dt-row-${itemId}`);
     if (row) {
       if (checked) row.classList.add('dt-row--have');
@@ -747,20 +758,20 @@
 
   window.toggleTrackerWant = function(listName, itemId) {
     loadTrackerState();
-    const subState = listName === "Deposit List" ? trackerState.deposits : trackerState.unlocks;
+    const subState = getSubState(listName);
     if (!subState[itemId]) subState[itemId] = {};
-    
+
     const isWant = !subState[itemId].want;
     subState[itemId].want = isWant;
     subState[itemId].updatedAt = Date.now();
     saveTrackerState();
-    
+
     const row = document.getElementById(`dt-row-${itemId}`);
     if (row) {
       if (isWant) row.classList.add('dt-row--want');
       else row.classList.remove('dt-row--want');
     }
-    
+
     const starBtn = document.getElementById(`dt-star-${itemId}`);
     if (starBtn) {
       if (isWant) {
@@ -835,50 +846,44 @@
     }
   };
 
-  let searchTimeout = null;
   window.handleTrackerSearch = function(listName, query) {
     currentSearchQuery = query;
     if (searchTimeout) clearTimeout(searchTimeout);
     searchTimeout = setTimeout(() => {
-      if (listName === "Deposit List") trackerRenderDeposits();
-      else trackerRenderUnlocks();
+      renderList(listName);
       updateTrackerURL();
     }, 200);
   };
 
   window.toggleTrackerDescSearch = function(listName, checked) {
     currentSearchDesc = !!checked;
-    if (listName === "Deposit List") trackerRenderDeposits();
-    else trackerRenderUnlocks();
+    renderList(listName);
     updateTrackerURL();
   };
 
   window.clearTrackerSearch = function(listName) {
     currentSearchQuery = "";
     if (searchTimeout) clearTimeout(searchTimeout);
-    if (listName === "Deposit List") trackerRenderDeposits();
-    else trackerRenderUnlocks();
+    renderList(listName);
     updateTrackerURL();
   };
 
   window.trackerSelectAll = function(listName) {
     if (!confirm(`Are you sure you want to mark ALL items in ${listName} as 'Have'?`)) return;
     loadTrackerState();
-    const stateKey = listName === "Deposit List" ? "deposits" : "unlocks";
-    const subState = trackerState[stateKey];
-    const listData = DATA.itemLists?.find(l => l.name === listName);
+    const subState = getSubState(listName);
+    const listData = findList(listName);
     if (!listData || !listData.items) return;
-    
+
     const now = Date.now();
     listData.items.forEach(id => {
       if (!subState[id]) subState[id] = { have: false, want: false };
       subState[id].have = true;
       subState[id].updatedAt = now;
     });
-    
+
     saveTrackerState();
-    if (listName === "Deposit List") trackerRenderDeposits();
-    else trackerRenderUnlocks();
+    renderList(listName);
   };
 
   window.trackerClearAll = function(listName) {
@@ -886,11 +891,10 @@
       return;
     }
     loadTrackerState();
-    const stateKey = listName === "Deposit List" ? "deposits" : "unlocks";
-    const subState = trackerState[stateKey];
-    const listData = DATA.itemLists?.find(l => l.name === listName);
+    const subState = getSubState(listName);
+    const listData = findList(listName);
     if (!listData || !listData.items) return;
-    
+
     const now = Date.now();
     listData.items.forEach(id => {
       if (subState[id]) {
@@ -898,16 +902,14 @@
         subState[id].updatedAt = now;
       }
     });
-    
+
     saveTrackerState();
-    if (listName === "Deposit List") trackerRenderDeposits();
-    else trackerRenderUnlocks();
+    renderList(listName);
   };
 
   window.setTrackerFilter = function(listName, filter) {
     currentFilter = filter;
-    if (listName === "Deposit List") trackerRenderDeposits();
-    else trackerRenderUnlocks();
+    renderList(listName);
     updateTrackerURL();
   };
 
@@ -946,8 +948,7 @@
       sortState.key = key;
       sortState.dir = "asc";
     }
-    if (listName === "Deposit List") trackerRenderDeposits();
-    else trackerRenderUnlocks();
+    renderList(listName);
   };
 
   window.navigateToTrackerItem = function(itemId) {
@@ -971,12 +972,12 @@
 
   window.exportTrackerToCsv = function(listName) {
     loadTrackerState();
-    const subState = listName === "Deposit List" ? trackerState.deposits : trackerState.unlocks;
-    const listData = DATA.itemLists?.find(l => l.name === listName);
+    const subState = getSubState(listName);
+    const listData = findList(listName);
     if (!listData) return;
-    
+
     const isDeposit = listName === "Deposit List";
-    
+
     // Resolve item details
     const items = listData.items.map(id => {
       const itemInfo = DATA.items[id];
@@ -989,16 +990,16 @@
         want: !!subState[id]?.want
       };
     });
-    
+
     // Sort by item name ascending
     items.sort((a, b) => a.name.localeCompare(b.name));
-    
+
     // Build CSV
     const headers = ["Item Name", "ID", "Have", "Want", "Effect"];
     if (isDeposit) {
       headers.push("Class");
     }
-    
+
     const rows = [headers];
     items.forEach(item => {
       const row = [
@@ -1013,13 +1014,13 @@
       }
       rows.push(row);
     });
-    
+
     // Convert rows to CSV string
     const csvContent = rows.map(r => r.map(val => {
       const str = String(val).replace(/"/g, '""');
       return `"${str}"`;
     }).join(",")).join("\n");
-    
+
     // Trigger download
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -1030,6 +1031,7 @@
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   window.importTrackerFromCsv = function(listName) {
@@ -1039,21 +1041,21 @@
     input.onchange = e => {
       const file = e.target.files[0];
       if (!file) return;
-      
+
       const reader = new FileReader();
       reader.onload = function(evt) {
-        const text = evt.target.result;
-        
+        const text = evt.target.result.replace(/^\uFEFF/, '');
+
         // Simple CSV parser
         const rows = [];
         let currentRow = [];
         let currentCell = '';
         let inQuotes = false;
-        
+
         for (let i = 0; i < text.length; i++) {
           const char = text[i];
           const nextChar = text[i+1];
-          
+
           if (char === '"') {
             if (inQuotes && nextChar === '"') {
               currentCell += '"';
@@ -1078,7 +1080,7 @@
           currentRow.push(currentCell.trim());
           rows.push(currentRow);
         }
-        
+
         // Sanity Check
         if (rows.length < 2) {
           alert("Invalid CSV: Not enough rows.");
@@ -1089,32 +1091,32 @@
           alert("Invalid CSV format. Make sure you are using a file generated by Export CSV.");
           return;
         }
-        
+
         if (!confirm(`Are you sure you want to import this file? This will REPLACE your current saved tracker progress for ${listName}.`)) {
           return;
         }
-        
+
         loadTrackerState();
-        const subState = listName === "Deposit List" ? trackerState.deposits : trackerState.unlocks;
-        
+        const subState = getSubState(listName);
+
         // Clear current state for this list
         for (let key in subState) delete subState[key];
-        
+
         for (let i = 1; i < rows.length; i++) {
           const row = rows[i];
           if (row.length < 4 || !row[1]) continue;
-          
+
           const id = row[1];
           const have = row[2] === "Yes";
           const want = row[3] === "Yes";
-          
+
           if (have || want) {
             subState[id] = { have, want, updatedAt: Date.now() };
           }
         }
-        
+
         saveTrackerState();
-        trackerRenderDashboard();
+        renderList(listName);
       };
       reader.readAsText(file);
     };
